@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Sheets → Postgres Vector Manager</title>
+  <script src="/vendor/xlsx.full.min.js"></script>
+  <style>
+    :root { --bg: #f6f7f9; --card: #ffffff; --border: #dcdfe4; --primary: #111827; --accent: #2563eb; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: #1f2937; max-width: 800px; margin: 28px auto; padding: 0 20px; line-height: 1.5; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .subtitle { color: #6b7280; font-size: 14px; margin-bottom: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 18px; }
+    .step-title { font-weight: 700; font-size: 15px; margin-bottom: 12px; display: block; }
+    select, input[type="text"], input[type="file"], button { font-size: 14px; padding: 9px 12px; border-radius: 6px; border: 1px solid var(--border); }
+    select, input[type="text"] { background: #fff; }
+    button { background: var(--primary); color: #fff; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { opacity: 0.92; }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    button.secondary { background: #eef2ff; color: var(--accent); border: 1px solid #c7d2fe; }
+    .row-flex { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+    .status-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; }
+    .status-pills { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; font-weight: 600; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: #9ca3af; }
+    .dot.ok { background: #10b981; }
+    .dot.err { background: #ef4444; }
+    details.guide { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px 18px; margin-bottom: 20px; }
+    details.guide summary { font-weight: 700; font-size: 15px; cursor: pointer; color: #0f172a; }
+    .guide-step { margin-top: 14px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
+    .guide-step h4 { margin: 0 0 6px 0; font-size: 14px; color: #1e293b; }
+    .guide-step p { margin: 0 0 8px 0; font-size: 13px; color: #475569; }
+    .cmd-box { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #1e293b; color: #f8fafc; padding: 8px 12px; border-radius: 6px; font-family: ui-monospace, monospace; font-size: 13px; margin-top: 6px; overflow-x: auto; }
+    .cmd-box button { background: #334155; color: #fff; padding: 4px 10px; font-size: 12px; flex-shrink: 0; }
+
+    .map-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #f1f3f5; }
+    .map-row select { width: 55%; }
+    .col-builder-row { display: flex; gap: 8px; margin-bottom: 8px; }
+    .col-builder-row input { flex: 1; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    th { background: #f9fafb; font-weight: 600; }
+    pre.chunk { background: #f8fafc; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 8px 0 0; white-space: pre-wrap; font-size: 12px; }
+    #status { margin-top: 12px; font-weight: 600; font-size: 14px; }
+    .pill { font-size: 11px; background: #e5e7eb; padding: 2px 7px; border-radius: 99px; margin-left: 6px; color: #374151; }
+    .hint { font-size: 13px; color: #4b5563; margin: 0 0 12px; }
+  </style>
+</head>
+<body>
+
+  <h1>Sheets → Postgres Vector Manager</h1>
+  <div class="subtitle">Import Excel or CSV rows into your local database with AI search</div>
+
+  <div class="status-bar">
+    <div class="status-pills">
+      <span><i class="dot" id="dotPg"></i>Postgres Database</span>
+      <span><i class="dot" id="dotOllama"></i>Ollama App</span>
+      <span><i class="dot" id="dotModel"></i>AI Embedding Model</span>
+    </div>
+    <button type="button" class="secondary" id="recheckBtn">Re-check Connection</button>
+  </div>
+  <div id="healthWarning" style="display:none; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:16px;"></div>
+
+  <details class="guide" id="setupGuide">
+    <summary>First-Time Setup Guide (Click to expand 3-step instructions)</summary>
+
+    <div class="guide-step">
+      <h4>Step 1: Install &amp; Start Ollama (The local AI brain)</h4>
+      <p>1. Download and install Ollama from <strong>ollama.com</strong> (works on Mac, Windows, and Linux).</p>
+      <p>2. Open your computer's <strong>Terminal</strong> (or Command Prompt on Windows) and paste this command to download the free text-search model:</p>
+      <div class="cmd-box">
+        <code>ollama pull nomic-embed-text</code>
+        <button type="button" class="copy-cmd" data-cmd="ollama pull nomic-embed-text">Copy</button>
+      </div>
+      <p style="margin-top:6px;"><em>Make sure the Ollama app is open and running in your top menu bar or system tray.</em></p>
+    </div>
+
+    <div class="guide-step">
+      <h4>Step 2: Start Postgres with Vector Support</h4>
+      <p>The easiest way to run Postgres with vector search is using <strong>Docker Desktop</strong> (download from <strong>docker.com</strong>). Once Docker is open, paste this single command into your Terminal:</p>
+      <div class="cmd-box">
+        <code>docker run -d --name local-vectordb -e POSTGRES_PASSWORD=postgres -p 5432:5432 pgvector/pgvector:pg17</code>
+        <button type="button" class="copy-cmd" data-cmd="docker run -d --name local-vectordb -e POSTGRES_PASSWORD=postgres -p 5432:5432 pgvector/pgvector:pg17">Copy</button>
+      </div>
+      <p style="margin-top:6px;"><em>This creates a local database with username <strong>postgres</strong> and password <strong>postgres</strong>—already pre-wired to this app!</em></p>
+    </div>
+
+    <div class="guide-step">
+      <h4>Step 3: Verify &amp; Import</h4>
+      <p>Click <strong>"Re-check Connection"</strong> above. Once all three dots turn green, pick or create a table below, choose your spreadsheet, match the columns, and click Import. Each spreadsheet row is embedded as its own chunk.</p>
+    </div>
+  </details>
+
+  <div class="card">
+    <span class="step-title">1. Choose Destination Table in Postgres</span>
+    <div class="row-flex">
+      <select id="tableSelect" style="flex: 1;"></select>
+      <button type="button" class="secondary" id="toggleNewTableBtn">+ Create New Table</button>
+    </div>
+
+    <div id="newTableBox" style="display:none; margin-top: 16px; padding-top: 16px; border-top: 1px dashed var(--border);">
+      <div style="margin-bottom: 10px;">
+        <label style="font-size: 13px; font-weight: 600;" for="newTableName">New Table Name (lowercase, underscores):</label><br>
+        <input type="text" id="newTableName" placeholder="e.g. vendor_contracts" style="width: 60%; margin-top: 4px;" />
+      </div>
+      <div style="font-size: 13px; font-weight: 600; margin-bottom: 6px;">Columns (id, content &amp; vector added automatically):</div>
+      <div id="newColsContainer"></div>
+      <div class="row-flex" style="margin-top: 8px;">
+        <button type="button" class="secondary" id="addColBtn">+ Add Column</button>
+        <button type="button" id="saveTableBtn">Save Table to Postgres</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <span class="step-title">2. Select Excel (.xlsx) or CSV File</span>
+    <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" />
+    <div id="fileSummary" style="font-size: 13px; color: #4b5563; margin-top: 8px;"></div>
+  </div>
+
+  <div class="card" id="mappingCard" style="display:none;">
+    <span class="step-title">3. Match Spreadsheet Columns to Postgres Headers</span>
+    <p class="hint">Each row is saved and embedded separately. Search can then match one record without mixing it with the rest of the sheet.</p>
+    <div id="mappingContainer"></div>
+
+    <div style="margin-top: 18px;">
+      <strong style="font-size: 13px;">Live Preview (First 3 Rows):</strong>
+      <div style="overflow-x: auto;" id="previewContainer"></div>
+      <div id="chunkPreview"></div>
+    </div>
+
+    <button type="button" id="importBtn" style="width: 100%; margin-top: 18px; padding: 12px;">
+      Embed &amp; Import Rows into Postgres
+    </button>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    let dbTables = {};
+    let sheetRows = [];
+    let sheetHeaders = [];
+
+    function text(value) {
+      return document.createTextNode(value == null ? "" : String(value));
+    }
+
+    document.querySelectorAll(".copy-cmd").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const cmd = btn.dataset.cmd;
+        try {
+          await navigator.clipboard.writeText(cmd);
+          const orig = btn.textContent;
+          btn.textContent = "Copied!";
+          setTimeout(() => { btn.textContent = orig; }, 1500);
+        } catch {
+          btn.textContent = "Copy failed";
+        }
+      });
+    });
+
+    function setDots(health) {
+      document.getElementById("dotPg").className = "dot " + (health && health.postgres && health.pgvector ? "ok" : "err");
+      document.getElementById("dotOllama").className = "dot " + (health && health.ollama ? "ok" : "err");
+      document.getElementById("dotModel").className = "dot " + (health && health.modelReady ? "ok" : "err");
+    }
+
+    async function checkHealth() {
+      const warn = document.getElementById("healthWarning");
+      try {
+        const res = await fetch("/api/health");
+        const h = await res.json();
+        setDots(h);
+        if (h.postgres) loadSchema();
+        if (h.errors && h.errors.length > 0) {
+          warn.style.display = "block";
+          warn.textContent = "Action Needed: " + h.errors.join(" • ");
+          document.getElementById("setupGuide").open = true;
+        } else {
+          warn.style.display = "none";
+        }
+      } catch (err) {
+        setDots(null);
+        warn.style.display = "block";
+        warn.textContent = "Cannot reach the app server.";
+        document.getElementById("setupGuide").open = true;
+      }
+    }
+
+    async function loadSchema(selectTableAfter = null) {
+      let res;
+      try {
+        res = await fetch("/api/schema");
+      } catch {
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || data.error || !data.tables) return;
+
+      dbTables = data.tables;
+      const select = document.getElementById("tableSelect");
+      select.replaceChildren();
+      const names = Object.keys(dbTables);
+      if (names.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No tables yet — click \"+ Create New Table\"";
+        select.appendChild(opt);
+      } else {
+        names.forEach((name) => {
+          const opt = document.createElement("option");
+          opt.value = name;
+          const count = dbTables[name].columns.length;
+          opt.textContent = name + " (" + count + " column" + (count === 1 ? "" : "s") + ")";
+          if (selectTableAfter === name) opt.selected = true;
+          select.appendChild(opt);
+        });
+      }
+      renderMapping();
+    }
+
+    document.getElementById("toggleNewTableBtn").onclick = () => {
+      const box = document.getElementById("newTableBox");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+      if (document.getElementById("newColsContainer").children.length === 0) addColRow();
+    };
+
+    function addColRow(defaultName = "") {
+      const div = document.createElement("div");
+      div.className = "col-builder-row";
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.placeholder = "column_name (e.g. title)";
+      input.value = defaultName;
+
+      const select = document.createElement("select");
+      [
+        ["TEXT", "Text"],
+        ["NUMERIC", "Number"],
+        ["DATE", "Date"],
+        ["BOOLEAN", "True / False"]
+      ].forEach(([value, label]) => {
+        const opt = document.createElement("option");
+        opt.value = value;
+        opt.textContent = label;
+        select.appendChild(opt);
+      });
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "secondary";
+      remove.textContent = "✕";
+      remove.addEventListener("click", () => div.remove());
+
+      div.append(input, select, remove);
+      document.getElementById("newColsContainer").appendChild(div);
+    }
+
+    document.getElementById("addColBtn").onclick = () => addColRow();
+
+    document.getElementById("saveTableBtn").onclick = async () => {
+      const tableName = document.getElementById("newTableName").value.trim();
+      const rows = document.querySelectorAll("#newColsContainer .col-builder-row");
+      const columns = Array.from(rows).map((r) => ({
+        name: r.querySelector("input").value.trim(),
+        type: r.querySelector("select").value
+      })).filter((c) => c.name);
+
+      let res;
+      try {
+        res = await fetch("/api/tables", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tableName, columns })
+        });
+      } catch (err) {
+        alert(err.message);
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || "Could not create the table.");
+
+      document.getElementById("newTableBox").style.display = "none";
+      document.getElementById("newTableName").value = "";
+      document.getElementById("newColsContainer").replaceChildren();
+      await loadSchema(data.tableName);
+    };
+
+    document.getElementById("fileInput").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (typeof XLSX === "undefined") {
+        alert("The spreadsheet parser did not load. Restart the app and try again.");
+        return;
+      }
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: "array", cellDates: true });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      sheetRows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+      if (sheetRows.length === 0) {
+        sheetHeaders = [];
+        document.getElementById("fileSummary").textContent = "That spreadsheet has no data rows.";
+        renderMapping();
+        return;
+      }
+      sheetHeaders = Object.keys(sheetRows[0]);
+      document.getElementById("fileSummary").textContent =
+        "Loaded \"" + file.name + "\" — " + sheetRows.length + " rows, " + sheetHeaders.length + " columns. Each row will be its own search chunk.";
+      renderMapping();
+    };
+
+    document.getElementById("tableSelect").onchange = renderMapping;
+
+    function renderMapping() {
+      const tableName = document.getElementById("tableSelect").value;
+      const card = document.getElementById("mappingCard");
+      if (!tableName || !dbTables[tableName] || sheetHeaders.length === 0) {
+        card.style.display = "none";
+        return;
+      }
+
+      const container = document.getElementById("mappingContainer");
+      container.replaceChildren();
+      dbTables[tableName].columns.forEach((col) => {
+        const row = document.createElement("div");
+        row.className = "map-row";
+
+        const label = document.createElement("div");
+        const name = document.createElement("strong");
+        name.textContent = col.name;
+        const pill = document.createElement("span");
+        pill.className = "pill";
+        pill.textContent = col.type;
+        label.append(name, pill);
+
+        const select = document.createElement("select");
+        select.dataset.pgCol = col.name;
+        const skip = document.createElement("option");
+        skip.value = "";
+        skip.textContent = "-- Skip / Leave Empty --";
+        select.appendChild(skip);
+        sheetHeaders.forEach((header) => {
+          const opt = document.createElement("option");
+          opt.value = header;
+          opt.textContent = header;
+          const headerKey = header.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const colKey = col.name.replace(/[^a-z0-9]/g, "");
+          if (headerKey && headerKey === colKey) opt.selected = true;
+          select.appendChild(opt);
+        });
+        select.onchange = renderPreview;
+
+        row.append(label, select);
+        container.appendChild(row);
+      });
+
+      card.style.display = "block";
+      renderPreview();
+    }
+
+    function mappedValue(value) {
+      if (value instanceof Date && !Number.isNaN(value.getTime())) {
+        // CSV date-only values arrive at UTC midnight. Excel dates arrive at local midnight.
+        const utcMidnight = value.getUTCHours() === 0 && value.getUTCMinutes() === 0
+          && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0;
+        const localMidnight = value.getHours() === 0 && value.getMinutes() === 0
+          && value.getSeconds() === 0 && value.getMilliseconds() === 0;
+        const useUtc = utcMidnight && !localMidnight;
+        const y = useUtc ? value.getUTCFullYear() : value.getFullYear();
+        const m = (useUtc ? value.getUTCMonth() : value.getMonth()) + 1;
+        const d = useUtc ? value.getUTCDate() : value.getDate();
+        return y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+      }
+      return value === "" ? null : value;
+    }
+
+    function getMappedRows(limit = null) {
+      const selects = document.querySelectorAll("#mappingContainer select");
+      const map = {};
+      selects.forEach((s) => { map[s.dataset.pgCol] = s.value; });
+      const source = limit ? sheetRows.slice(0, limit) : sheetRows;
+      return source.map((row) => {
+        const out = {};
+        for (const [pgCol, sheetCol] of Object.entries(map)) {
+          out[pgCol] = sheetCol ? mappedValue(row[sheetCol]) : null;
+        }
+        return out;
+      });
+    }
+
+    function rowChunk(row) {
+      return Object.entries(row)
+        .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "")
+        .map(([key, value]) => key + ": " + String(value).replace(/\s+/g, " ").trim())
+        .join("\n");
+    }
+
+    function renderPreview() {
+      const sample = getMappedRows(3);
+      const preview = document.getElementById("previewContainer");
+      const chunks = document.getElementById("chunkPreview");
+      preview.replaceChildren();
+      chunks.replaceChildren();
+      if (sample.length === 0) return;
+
+      const headers = Object.keys(sample[0]);
+      const table = document.createElement("table");
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      headers.forEach((header) => {
+        const th = document.createElement("th");
+        th.appendChild(text(header));
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      const tbody = document.createElement("tbody");
+      sample.forEach((row) => {
+        const tr = document.createElement("tr");
+        headers.forEach((header) => {
+          const td = document.createElement("td");
+          td.appendChild(text(row[header] ?? ""));
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.append(thead, tbody);
+      preview.appendChild(table);
+
+      const title = document.createElement("strong");
+      title.style.fontSize = "13px";
+      title.textContent = "Embedding chunks (one per row):";
+      chunks.appendChild(title);
+      sample.forEach((row, index) => {
+        const pre = document.createElement("pre");
+        pre.className = "chunk";
+        pre.textContent = "Row " + (index + 1) + "\n" + (rowChunk(row) || "(empty row, will be skipped)");
+        chunks.appendChild(pre);
+      });
+    }
+
+    document.getElementById("importBtn").onclick = async () => {
+      const tableName = document.getElementById("tableSelect").value;
+      const rows = getMappedRows();
+      const mapped = document.querySelectorAll("#mappingContainer select");
+      if (![...mapped].some((s) => s.value)) {
+        alert("Match at least one spreadsheet column before importing.");
+        return;
+      }
+
+      const btn = document.getElementById("importBtn");
+      const status = document.getElementById("status");
+      btn.disabled = true;
+      status.style.color = "#1f2937";
+      status.textContent = "Embedding " + rows.length + " rows via Ollama, one chunk per row...";
+      try {
+        const res = await fetch("/api/ingest", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tableName, rows })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Import failed.");
+        status.style.color = "#059669";
+        let message = "Success! Imported " + data.inserted + " row chunks into \"" + tableName + "\".";
+        if (data.skipped) message += " Skipped " + data.skipped + " empty rows.";
+        status.textContent = message;
+      } catch (err) {
+        status.style.color = "#dc2626";
+        status.textContent = "Error: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    document.getElementById("recheckBtn").onclick = checkHealth;
+    checkHealth();
+  </script>
+</body>
+</html>
